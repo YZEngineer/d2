@@ -13,6 +13,11 @@ const Learn = ({ settings }) => {
   const [flipped, setFlipped] = useState(false);
   const [starredIds, setStarredIds] = useState(new Set());
   const [loading, setLoading] = useState(true);
+  const [showMatching, setShowMatching] = useState(false);
+  const [matchingPairs, setMatchingPairs] = useState([]);
+  const [selectedCards, setSelectedCards] = useState([]);
+  const [matchedPairs, setMatchedPairs] = useState(new Set());
+  const [attempts, setAttempts] = useState(0);
 
   useEffect(() => {
     fetchWords();
@@ -77,6 +82,9 @@ const Learn = ({ settings }) => {
     if (currentIndex < words.length - 1) {
       setCurrentIndex(currentIndex + 1);
       setFlipped(false);
+    } else {
+      // Start matching game
+      startMatchingGame();
     }
   };
 
@@ -87,8 +95,77 @@ const Learn = ({ settings }) => {
     }
   };
 
-  const handleFinish = () => {
-    toast.success("Ders tamamlandı! Şimdi test yapabilirsiniz.");
+  const startMatchingGame = () => {
+    // Create pairs for matching
+    const turkishCards = words.map((w, idx) => ({
+      id: `tr-${idx}`,
+      wordId: w.id,
+      text: w.turkish,
+      lang: 'tr',
+      type: 'turkish'
+    }));
+
+    const arabicCards = words.map((w, idx) => ({
+      id: `ar-${idx}`,
+      wordId: w.id,
+      text: w.arabic,
+      lang: 'ar',
+      type: 'arabic'
+    }));
+
+    // Shuffle all cards
+    const allCards = [...turkishCards, ...arabicCards].sort(() => Math.random() - 0.5);
+    setMatchingPairs(allCards);
+    setShowMatching(true);
+  };
+
+  const handleCardClick = (card) => {
+    if (selectedCards.length >= 2) return;
+    if (selectedCards.find(c => c.id === card.id)) return;
+    if (matchedPairs.has(card.wordId)) return;
+
+    const newSelected = [...selectedCards, card];
+    setSelectedCards(newSelected);
+
+    if (newSelected.length === 2) {
+      setAttempts(attempts + 1);
+      // Check if match
+      if (newSelected[0].wordId === newSelected[1].wordId) {
+        // Matched!
+        setTimeout(() => {
+          setMatchedPairs(prev => new Set([...prev, card.wordId]));
+          setSelectedCards([]);
+          toast.success("Doğru eşleştirme!");
+
+          // Check if all matched
+          if (matchedPairs.size + 1 === words.length) {
+            setTimeout(() => {
+              saveProgress();
+            }, 1000);
+          }
+        }, 500);
+      } else {
+        // Not matched
+        setTimeout(() => {
+          setSelectedCards([]);
+          toast.error("Yanlış eşleştirme, tekrar deneyin");
+        }, 1000);
+      }
+    }
+  };
+
+  const saveProgress = async () => {
+    try {
+      // Save all words as learned
+      const results = words.map(w => ({
+        word_id: w.id,
+        is_correct: true
+      }));
+      await axios.post(`${API}/test/submit`, { results });
+      toast.success("Tebrikler! Tüm kelimeleri öğrendiniz!");
+    } catch (e) {
+      console.error("Error saving progress:", e);
+    }
   };
 
   if (loading) {
@@ -115,6 +192,92 @@ const Learn = ({ settings }) => {
     );
   }
 
+  // Matching Game View
+  if (showMatching) {
+    return (
+      <div className="min-h-screen" style={{ backgroundColor: 'var(--bg-primary)' }}>
+        {/* Header */}
+        <header className="glass-card mx-8 mt-8 p-6 fade-in">
+          <div className="flex items-center justify-between">
+            <h2 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
+              Kelimeleri Eşleştirin
+            </h2>
+            <div className="text-right">
+              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Eşleşen: {matchedPairs.size}/{words.length}</p>
+              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Deneme: {attempts}</p>
+            </div>
+          </div>
+        </header>
+
+        {/* Matching Cards */}
+        <div className="max-w-6xl mx-auto px-8 mt-8">
+          {matchedPairs.size === words.length ? (
+            <Card data-testid="matching-complete" className="glass-card scale-in">
+              <CardContent className="p-12 text-center">
+                <div className="h-24 w-24 rounded-full mx-auto flex items-center justify-center mb-6" style={{ backgroundColor: 'var(--bg-accent)' }}>
+                  <Check className="h-12 w-12" style={{ color: 'var(--accent)' }} />
+                </div>
+                <h3 className="text-4xl font-bold mb-4" style={{ color: 'var(--text-primary)' }}>
+                  Tebrikler!
+                </h3>
+                <p className="text-lg mb-8" style={{ color: 'var(--text-secondary)' }}>
+                  Tüm kelimeleri başarıyla eşleştirdiniz! ({attempts} denemede)
+                </p>
+                <Link to="/">
+                  <Button data-testid="back-dashboard-btn" style={{ backgroundColor: 'var(--accent)', color: 'white' }}>
+                    Ana Sayfaya Dön
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              {matchingPairs.map((card, idx) => {
+                const isSelected = selectedCards.find(c => c.id === card.id);
+                const isMatched = matchedPairs.has(card.wordId);
+                const isWrong = selectedCards.length === 2 && isSelected && selectedCards[0].wordId !== selectedCards[1].wordId;
+
+                return (
+                  <button
+                    key={card.id}
+                    data-testid={`matching-card-${idx}`}
+                    onClick={() => handleCardClick(card)}
+                    disabled={isMatched}
+                    className="glass-card p-6 text-center transition-all slide-in"
+                    style={{
+                      animationDelay: `${idx * 0.05}s`,
+                      cursor: isMatched ? 'default' : 'pointer',
+                      borderColor: isMatched ? 'var(--accent)' : isSelected ? (isWrong ? '#ef4444' : 'var(--accent)') : 'var(--border)',
+                      borderWidth: (isMatched || isSelected) ? '2px' : '1px',
+                      backgroundColor: isMatched ? 'rgba(45, 154, 111, 0.2)' : isSelected ? (isWrong ? 'rgba(239, 68, 68, 0.1)' : 'rgba(45, 154, 111, 0.1)') : undefined,
+                      opacity: isMatched ? 0.6 : 1,
+                      minHeight: '120px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                  >
+                    <p 
+                      className="text-xl font-bold" 
+                      style={{ 
+                        color: 'var(--text-primary)', 
+                        direction: card.type === 'arabic' ? 'rtl' : 'ltr',
+                        wordBreak: 'break-word'
+                      }}
+                    >
+                      {card.text}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Learning Cards View
   const currentWord = words[currentIndex];
   const progress = ((currentIndex + 1) / words.length) * 100;
 
@@ -243,26 +406,13 @@ const Learn = ({ settings }) => {
                 Önceki
               </Button>
               
-              {currentIndex < words.length - 1 ? (
-                <Button
-                  data-testid="next-btn"
-                  onClick={handleNext}
-                  style={{ backgroundColor: 'var(--accent)', color: 'white' }}
-                >
-                  Sonraki
-                </Button>
-              ) : (
-                <Link to="/test">
-                  <Button
-                    data-testid="finish-btn"
-                    onClick={handleFinish}
-                    style={{ backgroundColor: 'var(--accent)', color: 'white' }}
-                  >
-                    <Check className="h-5 w-5 mr-2" />
-                    Testi Başlat
-                  </Button>
-                </Link>
-              )}
+              <Button
+                data-testid="next-btn"
+                onClick={handleNext}
+                style={{ backgroundColor: 'var(--accent)', color: 'white' }}
+              >
+                {currentIndex < words.length - 1 ? 'Sonraki' : 'Eşleştirmeye Başla'}
+              </Button>
             </div>
           </div>
         </div>

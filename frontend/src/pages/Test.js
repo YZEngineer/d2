@@ -10,6 +10,7 @@ import { toast } from "sonner";
 const Test = ({ settings }) => {
   const navigate = useNavigate();
   const [words, setWords] = useState([]);
+  const [progressWords, setProgressWords] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState(null);
   const [showResult, setShowResult] = useState(false);
@@ -19,7 +20,7 @@ const Test = ({ settings }) => {
   const [options, setOptions] = useState([]);
 
   useEffect(() => {
-    fetchWords();
+    fetchLearnedWords();
   }, []);
 
   useEffect(() => {
@@ -28,13 +29,40 @@ const Test = ({ settings }) => {
     }
   }, [currentIndex, words]);
 
-  const fetchWords = async () => {
+  const fetchLearnedWords = async () => {
     try {
-      const response = await axios.get(`${API}/words/lesson`);
-      setWords(response.data);
+      // Get progress to find learned words
+      const progressResponse = await axios.get(`${API}/progress/all`);
+      const learnedWordIds = progressResponse.data.map(p => p.word_id);
+
+      if (learnedWordIds.length === 0) {
+        toast.error("Henüz öğrenilmiş kelime yok. Önce öğrenme modunu tamamlayın.");
+        setLoading(false);
+        return;
+      }
+
+      // Get all words
+      const wordsResponse = await axios.get(`${API}/words?limit=1000`);
+      const allWords = wordsResponse.data;
+
+      // Filter learned words
+      const learned = allWords.filter(w => learnedWordIds.includes(w.id));
+      
+      if (learned.length < 4) {
+        toast.error("Test için en az 4 kelime öğrenmiş olmalısınız.");
+        setLoading(false);
+        return;
+      }
+
+      // Select random 10 words for test (or all if less than 10)
+      const testCount = Math.min(10, learned.length);
+      const selectedWords = learned.sort(() => Math.random() - 0.5).slice(0, testCount);
+
+      setWords(selectedWords);
+      setProgressWords(allWords);
       setLoading(false);
     } catch (e) {
-      console.error("Error fetching words:", e);
+      console.error("Error fetching learned words:", e);
       toast.error("Kelimeler yüklenirken hata oluştu");
       setLoading(false);
     }
@@ -42,7 +70,7 @@ const Test = ({ settings }) => {
 
   const generateOptions = () => {
     const currentWord = words[currentIndex];
-    const otherWords = words.filter((_, idx) => idx !== currentIndex);
+    const otherWords = progressWords.filter(w => w.id !== currentWord.id);
     const shuffled = otherWords.sort(() => Math.random() - 0.5);
     const wrongOptions = shuffled.slice(0, 3);
     const allOptions = [currentWord, ...wrongOptions].sort(() => Math.random() - 0.5);
@@ -139,12 +167,21 @@ const Test = ({ settings }) => {
   if (words.length === 0) {
     return (
       <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: 'var(--bg-primary)' }}>
-        <div className="text-center">
-          <p style={{ color: 'var(--text-secondary)' }}>Kelime bulunamadı</p>
-          <Link to="/">
-            <Button className="mt-4" data-testid="back-home-btn">Ana Sayfaya Dön</Button>
-          </Link>
-        </div>
+        <Card className="glass-card w-full max-w-md mx-8">
+          <CardContent className="p-12 text-center">
+            <h3 className="text-2xl font-bold mb-4" style={{ color: 'var(--text-primary)' }}>
+              Test İçin Yeterli Kelime Yok
+            </h3>
+            <p className="mb-6" style={{ color: 'var(--text-secondary)' }}>
+              Test yapabilmek için önce öğrenme modundan en az 4 kelime öğrenmelisiniz.
+            </p>
+            <Link to="/learn">
+              <Button data-testid="go-learn-btn" style={{ backgroundColor: 'var(--accent)', color: 'white' }}>
+                Öğrenmeye Başla
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
       </div>
     );
   }
